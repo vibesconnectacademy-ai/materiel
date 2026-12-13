@@ -1,8 +1,12 @@
 <!DOCTYPE html>
 <!--
   VCA Equipment Manager — Étape 0 : prototype de scan QR
-  Version 0.1 — 13/12/2026
+  Version 0.2 — 13/12/2026
   Historique :
+    0.2 (13/12/2026) — petits QR codes : résolution caméra plus élevée, mise au point
+                       continue, zoom réglable, lecture du centre de l'image en
+                       pleine résolution, QR « identifiant seul » accepté ;
+                       diagnostic caméra dans le rapport.
     0.1 (13/12/2026) — première version : scanner caméra, saisie manuelle,
                        doublons, bip et vibration, diagnostic, rapport de test.
   Cette page ne contient aucune donnée et ne se connecte à aucun serveur.
@@ -56,7 +60,7 @@ li span{color:var(--gris);font-weight:400;font-size:13px}
 <body>
 <header>
   <img src="vca-logo.png" alt="VCA">
-  <h1>Test du scanner<small>VCA Equipment Manager — étape 0, v0.1</small></h1>
+  <h1>Test du scanner<small>VCA Equipment Manager — étape 0, v0.2</small></h1>
 </header>
 <main>
 
@@ -73,6 +77,11 @@ li span{color:var(--gris);font-weight:400;font-size:13px}
     <div class="ligne" id="ctrl" style="display:none">
       <select id="cameras" aria-label="Caméra"></select>
       <button class="sec" id="btnStop" style="flex:0 0 auto">Arrêter</button>
+    </div>
+    <div id="zoomBloc" style="display:none;margin-top:10px">
+      <label for="zoom" style="font-size:14px;font-weight:600">Zoom : <span id="zoomVal"></span></label>
+      <input type="range" id="zoom" style="padding:0">
+      <div class="vide">Pour les petites étiquettes : zoom 2× ou plus, téléphone à 15-25 cm.</div>
     </div>
     <div id="message"></div>
   </div>
@@ -107,7 +116,7 @@ const $ = id => document.getElementById(id);
 const scans = [];            // {id, heure, source}
 const evenements = [];       // journal pour le rapport
 let flux = null, boucle = null, detecteur = null, moteur = '', audio = null;
-let dernierCode = '', dernierInstant = 0, premierScanMs = null, debutCamera = 0;
+let dernierCode = '', dernierInstant = 0, premierScanMs = null, debutCamera = 0, infoCamera = 'non démarrée', tour = 0;
 
 function noter(t){ evenements.push(new Date().toLocaleTimeString('fr-FR') + ' ' + t); }
 
@@ -173,7 +182,7 @@ async function demarrer(deviceId){
   }
   arreter();
   const contraintes = { audio:false, video: deviceId ? {deviceId:{exact:deviceId}} :
-    {facingMode:{ideal:'environment'}, width:{ideal:1280}, height:{ideal:720}} };
+    {facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080}} };
   try {
     debutCamera = performance.now();
     flux = await navigator.mediaDevices.getUserMedia(contraintes);
@@ -185,10 +194,29 @@ async function demarrer(deviceId){
   try { await v.play(); } catch(e) { noter('video.play erreur ' + e.name); }
   $('zone').style.display = 'block'; $('ctrl').style.display = 'flex'; $('btnStart').style.display = 'none';
   flux.getVideoTracks()[0].addEventListener('ended', () => { noter('flux vidéo interrompu'); $('message').innerHTML = '<span class="non">La caméra s\'est coupée.</span> Appuyez sur Arrêter puis redémarrez.'; });
+  await reglerCamera();
   await listerCameras();
   await choisirMoteur();
   noter('caméra démarrée, moteur : ' + moteur);
   lancerBoucle();
+}
+async function reglerCamera(){
+  const piste = flux.getVideoTracks()[0];
+  const cap = piste.getCapabilities ? piste.getCapabilities() : {};
+  const reg = piste.getSettings ? piste.getSettings() : {};
+  const avance = [];
+  if (cap.focusMode && cap.focusMode.includes('continuous')) avance.push({focusMode:'continuous'});
+  let zoomTxt = 'non réglable';
+  if (cap.zoom && cap.zoom.max > cap.zoom.min) {
+    const z = $('zoom'); z.min = cap.zoom.min; z.max = cap.zoom.max; z.step = cap.zoom.step || 0.1;
+    const depart = Math.min(2, cap.zoom.max); z.value = depart; avance.push({zoom: depart});
+    $('zoomVal').textContent = depart + '×'; $('zoomBloc').style.display = 'block';
+    zoomTxt = cap.zoom.min + '× à ' + cap.zoom.max + '×';
+  } else { $('zoomBloc').style.display = 'none'; }
+  if (avance.length) { try { await piste.applyConstraints({advanced: avance}); } catch(e) { noter('réglage caméra refusé ' + e.name); } }
+  const r = piste.getSettings ? piste.getSettings() : reg;
+  infoCamera = (piste.label || 'caméra') + ' · ' + (r.width||'?') + '×' + (r.height||'?') +
+               ' · zoom ' + zoomTxt + ' · mise au point continue ' + (avance.some(a => a.focusMode) ? 'oui' : 'non');
 }
 async function listerCameras(){
   try {
@@ -218,11 +246,20 @@ function lancerBoucle(){
         const res = await detecteur.detect(v);
         if (res.length) traiterTexte(res[0].rawValue);
       } else {
-        const echelle = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight));
-        c.width = Math.round(v.videoWidth * echelle); c.height = Math.round(v.videoHeight * echelle);
-        ctx.drawImage(v, 0, 0, c.width, c.height);
+        // Un passage sur deux : image entière réduite ; l'autre : centre de l'image en pleine résolution.
+        tour++;
+        const vw = v.videoWidth, vh = v.videoHeight;
+        if (tour % 2) {
+          const echelle = Math.min(1, 800 / Math.max(vw, vh));
+          c.width = Math.round(vw * echelle); c.height = Math.round(vh * echelle);
+          ctx.drawImage(v, 0, 0, c.width, c.height);
+        } else {
+          const cote = Math.min(vw, vh, 800);
+          c.width = cote; c.height = cote;
+          ctx.drawImage(v, (vw - cote) / 2, (vh - cote) / 2, cote, cote, 0, 0, cote, cote);
+        }
         const img = ctx.getImageData(0, 0, c.width, c.height);
-        const code = jsQR(img.data, c.width, c.height, {inversionAttempts:'dontInvert'});
+        const code = jsQR(img.data, c.width, c.height, {inversionAttempts:'attemptBoth'});
         if (code && code.data) traiterTexte(code.data);
       }
     } catch(e) { noter('erreur de décodage ' + (e.name || e)); }
@@ -258,9 +295,10 @@ function afficherDiag(){
 }
 async function copierRapport(){
   const i = infos();
-  const lignes = ['RAPPORT DE TEST — VCA Matériel étape 0 v0.1', 'Date : ' + new Date().toLocaleString('fr-FR')]
+  const lignes = ['RAPPORT DE TEST — VCA Matériel étape 0 v0.2', 'Date : ' + new Date().toLocaleString('fr-FR')]
     .concat(Object.entries(i).map(([k,v]) => k + ' : ' + (typeof v === 'boolean' ? (v?'Oui':'Non') : v)))
     .concat(['Moteur de lecture : ' + (moteur || 'caméra non démarrée'),
+             'Caméra : ' + infoCamera,
              'Délai caméra → 1er scan : ' + (premierScanMs === null ? '—' : premierScanMs + ' ms'),
              'Matériels scannés : ' + scans.length + ' (' + scans.map(s => s.id).join(', ') + ')',
              'Agent : ' + navigator.userAgent, '--- Journal ---'])
@@ -277,6 +315,10 @@ async function copierRapport(){
 /* ---------- Démarrage de la page ---------- */
 $('btnStart').addEventListener('click', () => demarrer());
 $('btnStop').addEventListener('click', arreter);
+$('zoom').addEventListener('input', async e => {
+  const z = Number(e.target.value); $('zoomVal').textContent = z + '×';
+  try { await flux.getVideoTracks()[0].applyConstraints({advanced:[{zoom: z}]}); } catch(err) {}
+});
 $('cameras').addEventListener('change', e => demarrer(e.target.value));
 $('btnVider').addEventListener('click', () => { scans.length = 0; afficherListe(); noter('liste vidée'); });
 $('btnRapport').addEventListener('click', copierRapport);

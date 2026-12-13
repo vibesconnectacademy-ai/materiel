@@ -3,7 +3,7 @@
 Application interne de gestion et de traçabilité du parc matériel de Vibes Connect Academy.
 Adresse : https://vibesconnectacademy-ai.github.io/materiel/
 
-**Version actuelle : 0.1 — étape 0 (prototype de scan), 13/12/2026**
+**Version actuelle : 0.2 — étape 0 (prototype de scan), 13/12/2026**
 
 Ce dépôt est public. Il ne contient que la page web : aucune donnée, aucun nom, aucun email,
 aucun mot de passe ni aucune clé. Les données seront dans le registre Google Sheets du
@@ -58,4 +58,5 @@ iPhone/Safari, bouton **Partager** > **Sur l'écran d'accueil**.
 
 | Version | Date | Modifications |
 |---|---|---|
+| 0.2 | 13/12/2026 | Petits QR codes : caméra en plus haute résolution, zoom réglable, mise au point continue, lecture du centre de l'image en pleine résolution ; planche de test avec QR « identifiant seul » |
 | 0.1 | 13/12/2026 | Étape 0 : prototype de scan (caméra, saisie manuelle, doublons, bip, vibration, diagnostic, rapport de test), manifeste et service worker |
